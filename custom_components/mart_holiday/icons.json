@@ -1,0 +1,9 @@
+{
+  "entity": {
+    "image": {
+      "leaflet": {
+        "default": "mdi:newspaper-variant-outline"
+      }
+    }
+  }
+}

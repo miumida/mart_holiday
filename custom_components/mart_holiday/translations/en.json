@@ -1,0 +1,97 @@
+{
+  "title": "Mart Holiday",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Mart Holiday",
+        "description": "Select the mart type.",
+        "data": { "mart_kind": "Mart type" }
+      },
+      "emart": {
+        "title": "E-mart - Store Type",
+        "description": "Select the E-mart brand type to search.",
+        "data": { "emart_type": "Store type" }
+      },
+      "emart_area": {
+        "title": "E-mart - Province/City",
+        "description": "Select the province or metropolitan city of the store.",
+        "data": { "area": "Province/City" }
+      },
+      "emart_store": {
+        "title": "E-mart - Store",
+        "description": "Select the store to track holidays for.",
+        "data": { "mart_code": "Store" }
+      },
+      "lotte": {
+        "title": "Lotte Mart - Region",
+        "description": "Select the region of the store (includes Lotte Mart, MAXX, Toys\"R\"Us, and Bottle Bunker).",
+        "data": { "area": "Region" }
+      },
+      "lotte_store": {
+        "title": "Lotte Mart - Store",
+        "description": "Select the store to track holidays for.",
+        "data": { "mart_code": "Store" }
+      },
+      "homeplus": {
+        "title": "Homeplus store",
+        "description": "Enter the storId value from the Homeplus store page (my.homeplus.co.kr/store/store_detail?storId=...) and a display name.",
+        "data": { "mart_code": "Store storId", "name": "Display name" }
+      },
+      "costco": {
+        "title": "Costco store",
+        "description": "Select the store. Holidays are calculated from each store's mandatory closing weekdays.",
+        "data": { "mart_code": "Store" }
+      },
+      "gs_sido": {
+        "title": "GS THE FRESH - Province/City",
+        "description": "Select the province or metropolitan city of the store.",
+        "data": { "sido": "Province/City" }
+      },
+      "gs_gungu": {
+        "title": "GS THE FRESH - District",
+        "description": "Select the district of the store.",
+        "data": { "gungu": "District" }
+      },
+      "gs_store": {
+        "title": "GS THE FRESH - Store",
+        "description": "Select the store to track holidays for.",
+        "data": { "mart_code": "Store" }
+      }
+    },
+    "error": {
+      "invalid_code": "Enter the store code.",
+      "invalid_name": "Enter a display name."
+    },
+    "abort": {
+      "already_configured": "This store is already configured.",
+      "cannot_connect": "Unable to connect to the GS Retail server. Please try again later.",
+      "no_gungu": "No districts found for the selected province/city.",
+      "no_store": "No GS THE FRESH stores found in the selected district.",
+      "store_mismatch": "A different store was selected. To track another store, delete this entry and add a new one.",
+      "reconfigure_successful": "Reconfiguration was successful.",
+      "reconfigure_not_supported": "Only GS THE FRESH entries can be reconfigured.",
+      "lotte_cannot_connect": "Unable to connect to the Lotte Mart server. Please try again later.",
+      "no_lotte_store": "No Lotte Mart stores found in the selected region.",
+      "emart_cannot_connect": "Unable to connect to the E-mart server. Please try again later.",
+      "no_emart_store": "No E-mart stores of the selected type found in this region."
+    }
+  },
+  "entity": {
+    "image": {
+      "leaflet": {
+        "name": "{store_name} leaflet"
+      }
+    }
+  },
+  "exceptions": {
+    "gs_reconfigure_required": {
+      "message": "{title}: the GS THE FRESH store must be reconfigured."
+    }
+  },
+  "issues": {
+    "gs_reconfigure_required": {
+      "title": "GS THE FRESH store needs reconfiguration",
+      "description": "The entry '{title}' no longer works because the GS THE FRESH holiday lookup has changed. Go to Settings > Devices & services > Mart Holiday, open the entry menu (⋮) > Reconfigure, and select the province/city, district and store again."
+    }
+  }
+}

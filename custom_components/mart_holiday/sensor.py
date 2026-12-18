@@ -1,50 +1,94 @@
-import logging
-import re
-import requests
+"""Sensor platform for Mart Holiday."""
+
+from __future__ import annotations
+
 import calendar
-import voluptuous as vol
+from datetime import datetime, timedelta
+import logging
+
+import aiohttp
 from bs4 import BeautifulSoup
-from urllib import parse
-import json
 
-import homeassistant.helpers.config_validation as cv
-
-from datetime import timedelta
-from datetime import datetime
-from homeassistant.components.sensor import PLATFORM_SCHEMA
-from homeassistant.const import (CONF_NAME, CONF_API_KEY, CONF_ICON)
-from homeassistant.helpers.entity import Entity
-from homeassistant.helpers.entity import generate_entity_id
+from homeassistant.components.sensor import SensorEntity
+from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity import Entity, generate_entity_id
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.util import Throttle
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_time_change
+from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, SW_VERSION, _COSTCO_STORES, CONF_MART_KIND, CONF_MART_CODE, CONF_NAME, CONF_AREA, MODEL, MANUFACT, _MART_KIND, _MART_URL, _MART_NAME, LMART_SEARCH_URL, EMART_IMSI_URL, LMART_BSE_URL, HOMEPLUS_BSE_URL, HOMEPLUS_EXPRESS_BSE_URL,GSSUPER_BSE_URL
-from .const import ATTR_NAME, ATTR_ID, ATTR_TEL, ATTR_ADDR, ATTR_HOLIDAY, ATTR_HOLIDAY_1, ATTR_HOLIDAY_2, ATTR_HOLIDAY_3, ATTR_HOLIDAY_4, ATTR_NEXT_HOLIDAY, ATTR_BUSSINESS_HOURS, ATTR_OPERTIME, ATTR_HOLIDATE, ATTR_DAYOFF, DEFAULT_MART_ALPHA_ICON
+from .client import (
+    EmartClient,
+    EmartStoreNotFoundError,
+    LotteMartClient,
+    LotteStoreNotFoundError,
+    MartHolidayConnectionError,
+    next_holiday as gs_next_holiday,
+    parse_lotte_holidays,
+)
+from .const import (
+    _COSTCO_STORES,
+    _MART_KIND,
+    _MART_NAME,
+    ATTR_ADDR,
+    ATTR_BUSSINESS_HOURS,
+    ATTR_DAYOFF,
+    ATTR_HOLIDATE,
+    ATTR_HOLIDAY,
+    ATTR_HOLIDAY_1,
+    ATTR_HOLIDAY_2,
+    ATTR_HOLIDAY_3,
+    ATTR_ID,
+    ATTR_LEAFLET_AVAILABLE,
+    ATTR_LEAFLET_COVER_URL,
+    ATTR_LEAFLET_PAGE_COUNT,
+    ATTR_LEAFLET_PAGE_URLS,
+    ATTR_LEAFLET_PDF_URL,
+    ATTR_LEAFLET_TITLE,
+    ATTR_LEAFLET_URL,
+    ATTR_NAME,
+    ATTR_OPERTIME,
+    ATTR_TEL,
+    CONF_GUNGU,
+    CONF_MART_CODE,
+    CONF_MART_KIND,
+    CONF_NAME,
+    CONF_SIDO,
+    DEFAULT_MART_ALPHA_ICON,
+    DOMAIN,
+    HOMEPLUS_DETAIL_URL,
+    MANUFACT,
+    MART_KIND_COSTCO,
+    MART_KIND_EMART,
+    MART_KIND_GS,
+    MART_KIND_HOMEPLUS,
+    MART_KIND_LOTTE,
+    MODEL,
+    SW_VERSION,
+)
+from .coordinator import GsTheFreshCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
-COMM_DATE_FORMAT = '{}-{}-{}'
-
 SCAN_INTERVAL = timedelta(seconds=14400)
-
-
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend({
-    vol.Required(CONF_MART_KIND): cv.string,
-    vol.Required(CONF_NAME): cv.string,
-    vol.Required(CONF_MART_CODE): cv.string,
-})
 
 async def async_setup_entry(hass, config_entry, async_add_entities):
     """Add a entity from a config_entry."""
+    mart_kind = config_entry.data[CONF_MART_KIND]
+    if mart_kind == MART_KIND_GS:
+        coordinator = config_entry.runtime_data.gs_coordinator
+        if coordinator is None:
+            return
+        async_add_entities([GsMartHolidaySensor(coordinator)])
+        return
+
     hass.data.setdefault(DOMAIN, {})
     if config_entry.entry_id not in hass.data[DOMAIN]:
         hass.data[DOMAIN][config_entry.entry_id] = []
     
-    mart_kind = config_entry.data[CONF_MART_KIND]
     mart_code = config_entry.data[CONF_MART_CODE]
-    mart_name = config_entry.data[CONF_NAME]
 
     sensors = []
 
@@ -56,414 +100,145 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
         mart = martSensor(api)
 
         sensors.append(mart)
+    except MartHolidayConnectionError as ex:
+        raise ConfigEntryNotReady(f'[{DOMAIN}] Mart connection failed: {ex}') from ex
+    except LotteStoreNotFoundError as ex:
+        _LOGGER.error('[%s] Lotte Mart store \'%s\' not found: %s', DOMAIN, mart_code, ex)
+        return
+    except EmartStoreNotFoundError as ex:
+        _LOGGER.error('[%s] E-mart branch \'%s\' not found: %s', DOMAIN, mart_code, ex)
+        return
     except Exception as ex:
         _LOGGER.error(f'[{DOMAIN}] Failed to update mart API status Error: %s', ex)
 
     async_add_entities(sensors, True)
 
     hass.data[DOMAIN][config_entry.entry_id].extend(sensors)
-    
-    #_LOGGER.error("마트 센서 %d개 등록: %s", len(sensors), [s.entity_id for s in sensors])
 
-    @callback
-    def _handle_every_full_hour(now: datetime) -> None:
-        # 여기서 하고 싶은 작업 수행
-        #_LOGGER.error(f"[{DOMAIN}] 정시 트리거: %s", now)
-        # 예: 코디네이터 강제 갱신
-        # hass.async_create_task(coordinator.async_request_refresh())
-        sensors = hass.data[DOMAIN][config_entry.entry_id]
+    if mart_kind == MART_KIND_COSTCO:
+        @callback
+        def _handle_every_full_hour(now: datetime) -> None:
+            for sensor in hass.data[DOMAIN][config_entry.entry_id]:
+                if sensor._mart_kind == MART_KIND_COSTCO:
+                    sensor.async_schedule_update_ha_state(True)
 
-        for sensor in sensors:
-            if sensor._mart_kind == 'c':
-                #_LOGGER.error(f"[{DOMAIN}] Costco 정시 트리거: %s, %s", now, sensor._mart_name)
-                hass.async_create_task(sensor.async_update())
+        # 매 시간 0분 0초에 실행 (언로드 시 자동 해제)
+        unsub = async_track_time_change(
+            hass,
+            _handle_every_full_hour,
+            minute=[0],
+            second=0,
+        )
+        config_entry.async_on_unload(unsub)
 
-    # 매 시간 0분 0초에 실행
-    unsub = async_track_time_change(
-        hass,
-        _handle_every_full_hour,
-        minute=[0],
-        second=0,
-    )
-
-
-def viewState(val):
-    if val == '-':
-        return '-'
-    else:
-        return '{}일'.format(val)
-
-#이마트 날짜형식 변환
-def ConvertEmartToComm(val):
-    if len(val) == 8:
-        return COMM_DATE_FORMAT.format( val[:4], val[4:6], val[-2:] )
-    else:
-        return val
-
-
-#롯데마트 날짜 형식 변환
-def ConvertLmartToComm(val):
-    if val is None:
-        return '-'
-
-    dt = datetime.now()
-
-    pYear  = dt.strftime("%Y")
-    pMonth = dt.strftime("%m")
-
-    tmp = val.split('/')
-
-    try:
-        #01/01 형식이 아닌 01월 01일 형식을 위한 처리
-        if len(tmp) == 1:
-            tmp32 = val.split(" ")
-            if len(tmp32) > 1:
-                tmp32[0] = tmp32[0].replace("월", "")
-                tmp32[1] = tmp32[1].replace("일", "")
-
-                #월이 1자리인 경우, 자리수 맞춤
-                if len(tmp32[0]) == 1:
-                    tmp32[0] = '0' + tmp32[0]
-
-                if len(tmp32[1]) == 1:
-                    tmp32[1] = '0' + tmp32[1]
-
-                if ( pMonth == '12' and tmp32[0] == '01' ):
-                    pYear = str(int(pYear) + 1)
-
-                rslt = COMM_DATE_FORMAT.format(pYear, tmp32[0], tmp32[1])
-                return rslt
-
-            if len(tmp32) == 1:
-                val = val.replace("월", "월 ")
-
-                tmpNone =  val.split(" ")
-                if len(tmpNone) > 1:
-                    tmpNone[0] = tmpNone[0].replace("월", "")
-                    tmpNone[1] = tmpNone[1].replace("일", "")
-
-                if len(tmpNone[0]) == 1:
-                    tmpNone[0] = '0' + tmpNone[0]
-
-                if len(tmpNone[1]) == 1:
-                    tmpNone[1] = '0' + tmpNone[1]
-
-                if ( pMonth == '12' and tmpNone[0] == '01' ):
-                    pYear = str(int(pYear) + 1)
-
-                rslt = COMM_DATE_FORMAT.format(pYear, tmpNone[0], tmpNone[1])
-                return rslt
-
-            # 0.0 처리
-            if len(tmp32) == 1:
-                tmpNone =  val.split(".")
-                if len(tmpNone) > 1:
-                    tmpNone[0] = tmpNone[0]
-                    tmpNone[1] = tmpNone[1]
-
-                if len(tmpNone[1]) == 1:
-                    tmpNone[1] = '0' + tmpNone[1]
-
-                if len(tmpNone[0]) == 1:
-                    tmpNone[0] = '0' + tmpNone[0]
-
-                if ( pMonth == '12' and tmpNone[0] == '01' ):
-                    pYear = str(int(pYear) + 1)
-
-                rslt = COMM_DATE_FORMAT.format(pYear, tmpNone[0], tmpNone[1])
-                return rslt
-
-        # 0/0 처리
-        elif len(tmp) == 2:
-            if len(tmp[0]) == 1:
-                tmp[0] = '0' + tmp[0]
-            if len(tmp[1]) == 1:
-                tmp[1] = '0' + tmp[1]
-
-            if ( pMonth == '12' and tmp[0] == '01' ):
-                pYear = str(int(pYear) + 1)
-            
-            rslt = COMM_DATE_FORMAT.format(pYear, tmp[0], tmp[1])
-            return rslt
-
-        #현재는 12월이고 val이 1월이면 현재년도+1
-        if ( pMonth == '12' and tmp[0] == '01' ):
-            pYear =  str(int(pYear) + 1)
-
-        rslt = COMM_DATE_FORMAT.format(pYear, tmp[0], tmp[1])
-        return rslt
-    except Exception as ex:
-        _LOGGER.error(f'[{DOMAIN}] Failed to update ConvertLmartToComm() status Error: %s', ex)
-
-    return val;
-
-#GS슈퍼마켓 날짜 형식 변환
-def ConvertGssuperToComm(val):
-    """MM월 DD일을 날짜값으로 변경"""
-    if val is None:
-        return None
-
-    dt = datetime.now()
-    try:
-        vMonth = datetime.strptime(val, "%m월 %d일").month
-        if vMonth < dt.month:
-            return repr(dt.year+1)+"-"+val.replace("월 ", "-").replace("일", "")
-        else:
-            return repr(dt.year)+"-"+val.replace("월 ", "-").replace("일", "")
-    except:
-        return None
-
-
-# 문자 YYYY-MM-DD를 datetime으로 형변환
-def Comm2Date(val):
-    if val is None:
-        return None
-
-    tmp = val.split("-")
-
-    if len(tmp) > 1:
-        return datetime(year=int(tmp[0]), month=int(tmp[1]), day=int(tmp[2]), hour=23, minute=59, second=59)
-    else:
-        return None
 
 class martAPI:
     """mart API."""
     def __init__(self, hass, config_entry):
         self._hass  = hass
-        self._entry = config_entry
 
         self._mart_kind = config_entry.data[CONF_MART_KIND]
         self._mart_code = config_entry.data[CONF_MART_CODE]
         self._mart_name = config_entry.data[CONF_NAME]
 
         self._session   = async_get_clientsession(self._hass)
+        self._lotte_client = LotteMartClient(self._session) if self._mart_kind == MART_KIND_LOTTE else None
+        self._emart_client = EmartClient(self._session) if self._mart_kind == MART_KIND_EMART else None
 
         self._entity_id = generate_entity_id('sensor.mart_{}', '{}_{}'.format(self._mart_kind, self._mart_code), hass= hass)
 
         self.result = {}
 
-    async def _get(self, url, json=False):
-        response = await self._session.get(url, timeout=30)
-        response.raise_for_status()
-
-        if json:
-            html = await response.json()
-            return html
-        else:
-            html = await response.text()
-            return html 
-
-
-    async def _post(self, url):
-        response = await self._session.post(url, timeout=30)
-        response.raise_for_status()
-
-        html = await response.text()
-        return html
+    async def _get(self, url: str) -> str:
+        async with self._session.get(
+            url, timeout=aiohttp.ClientTimeout(total=30)
+        ) as response:
+            response.raise_for_status()
+            return await response.text(errors="replace")
 
     async def update(self):
-        param =  parse.quote(self._mart_name) if self._mart_kind == 'g' else self._mart_code
-        url = _MART_URL[self._mart_kind].format(param)
+        if self._mart_kind == MART_KIND_EMART:
+            await self.updateEmart()
+            return
+        if self._mart_kind == MART_KIND_LOTTE:
+            await self.updateLotte()
+            return
 
-        if self._mart_kind == 'e':
-            self.parseEmart( await self._get(url) )
-        elif self._mart_kind == 'h':
-            self.parseHomeplus( await self._get(url) )
-        elif self._mart_kind == 'g':
-            self.parseGSSuper( await self._get(url, True) )
-        elif self._mart_kind == 'c':
+        if self._mart_kind == MART_KIND_HOMEPLUS:
+            self.parseHomeplus(await self._get(HOMEPLUS_DETAIL_URL.format(self._mart_code)))
+        elif self._mart_kind == MART_KIND_COSTCO:
             self.calcCostco()
 
-            if ( self.result[self._mart_code].get(ATTR_HOLIDATE) is None ):
+            if self.result[self._mart_code].get(ATTR_HOLIDATE) is None:
                 self.calcCostco(None, None, True)
-        else:
-            self.parseLotte( await self._post(url) )
 
-    def parseEmart(self, html):
-        dict = {}
-
-        soup = BeautifulSoup(html, "lxml")
-
-        contents = soup.find("dt", {"class": "icon-closed"}).find_next_siblings("dd")
-
-        holi = contents[0].text.strip()
-
-        r = re.compile(r"\d{1,2}\/\d{1,2}")
-        rtn = r.findall(holi)
-
-        holi1 = '-'
-        holi2 = '-'
-        holi3 = '-'
-
-        if len(rtn) > 0:
-            holi1 = rtn[0]
-
-        if len(rtn) > 1:
-            holi2 = rtn[1]
-
-        if len(rtn) > 2:
-            holi3 = rtn[2]
-            
-        arr_holi = []
-        
-        for day in rtn:
-            arr_holi.append(self.s2d(ConvertLmartToComm(day)))
-
-        dt = datetime.now()
-
-        nowDt = dt.strftime("%d")
-
-        nextOffday = nowDt
-
-        #param 정보 추출
-        dict[self._mart_code] = {
-                    ATTR_ID   : self._mart_code,
-                    ATTR_NAME : self._mart_name,
-
-                    ATTR_HOLIDATE  : self.get_next_holiday(arr_holi, True),
-                    ATTR_HOLIDAY_1 : ConvertLmartToComm(holi1) if len(rtn) > 0 else holi1,
-                    ATTR_HOLIDAY_2 : ConvertLmartToComm(holi2) if len(rtn) > 1 else holi2,
-                    ATTR_HOLIDAY_3 : ConvertLmartToComm(holi3) if len(rtn) > 2 else holi3,
-
-                    ATTR_NEXT_HOLIDAY : nextOffday
-                }
-
-        self.result = dict
-
-    def parseLotte(self, html):
-        dict = {}
-
-        soup = BeautifulSoup(html, "lxml")
-
-        day_off = soup.select_one('span.day-off').text
-        address = soup.select_one('div.address').text
-
-        time = soup.select_one('span.time').text
-        call = soup.select_one('span.call').text
-
-        holidate = day_off
-
-        # 00/00 처리
-        r = re.compile(r"\d{1,2}\/\d{1,2}")
-        rtn = r.findall(holidate)
-        
-        arr_holi = []
-        
-        for day in rtn:
-            arr_holi.append(self.s2d(ConvertLmartToComm(day)))
-            
-        holidate = self.get_next_holiday(arr_holi, True)
-
-        dict[self._mart_code]= {
-            ATTR_ID    : self._mart_code,
-            ATTR_NAME  : self._mart_code,
-            ATTR_TEL   : call,
-
-            ATTR_ADDR  : address,
-            ATTR_BUSSINESS_HOURS  : time,
-            ATTR_DAYOFF: day_off,
-            
-            ATTR_HOLIDATE :  holidate,
-            ATTR_HOLIDAY_1 : ConvertLmartToComm(rtn[0]),
-            ATTR_HOLIDAY_2 : (ConvertLmartToComm(rtn[1]) if len(rtn) > 1 else None)
+    async def updateEmart(self):
+        """E-mart / Traders / Everyday / No Brand via EmartClient."""
+        today = dt_util.now().date()
+        detail = await self._emart_client.async_get_branch_detail(
+            self._mart_code, today=today
+        )
+        nxt = gs_next_holiday(detail.holidays, today)
+        info = {
+            ATTR_ID: self._mart_code,
+            ATTR_NAME: self._mart_name or detail.name,
+            ATTR_TEL: detail.tel,
+            ATTR_ADDR: detail.address,
+            ATTR_BUSSINESS_HOURS: detail.business_hours,
+            ATTR_DAYOFF: detail.day_off_raw,
+            ATTR_HOLIDATE: nxt.isoformat() if nxt else None,
         }
+        for idx, day in enumerate(detail.holidays, start=1):
+            info[f"holiday_{idx}"] = day.isoformat()
+        self.result = {self._mart_code: info}
 
-        self.result = dict
+    async def updateLotte(self):
+        """Lotte Mart / MAXX / sub-brands via LotteMartClient."""
+        today = dt_util.now().date()
+        store = await self._lotte_client.async_find_store(self._mart_code, today=today)
+        nxt = gs_next_holiday(store.holidays, today)
+        info = {
+            ATTR_ID: self._mart_code,
+            ATTR_NAME: store.name,
+            ATTR_TEL: store.tel,
+            ATTR_ADDR: store.address,
+            ATTR_BUSSINESS_HOURS: store.business_hours,
+            ATTR_DAYOFF: store.day_off_raw,
+            ATTR_HOLIDATE: nxt.isoformat() if nxt else None,
+        }
+        for idx, day in enumerate(store.holidays, start=1):
+            info[f"holiday_{idx}"] = day.isoformat()
+        self.result = {self._mart_code: info}
 
 
-    def parseHomeplus(self, html):
-        dict = {}
-
-        #_LOGGER.error('parseHomeplus(html) Error: %s', html)
-
+    def parseHomeplus(self, html: str) -> None:
         soup = BeautifulSoup(html, 'html.parser')
-        storeDetail = soup.find("dl", {"class": "shop_detail_01"})
-
-        dds = storeDetail.find_all("dd")
+        store_detail = soup.find("dl", {"class": "shop_detail_01"})
+        dds = store_detail.find_all("dd")
 
         opertime = dds[0].get_text().strip()
-        holiday  = dds[1].get_text().strip()
-        tel      = dds[2].get_text().strip()
-        addr     = dds[4].get_text().strip().replace("길 찾기", "")
+        holiday = dds[1].get_text().strip()
+        tel = dds[2].get_text().strip()
+        addr = dds[4].get_text().strip().replace("길 찾기", "")
 
-        day_off  = holiday
+        today = dt_util.now().date()
+        holidays = parse_lotte_holidays(holiday, today)
+        nxt = gs_next_holiday(holidays, today)
 
-        #휴무일 추출 : 2019-03-24 형태의 값만 추출한다.
-        r = re.compile(r"\d{1,2}\/\d{1,2}")
-
-        rtn = r.findall(holiday)
-
-        if len(rtn) > 0:
-            holiday = min(rtn)
-
-        dict[self._mart_code]= {
-            ATTR_ID    : self._mart_code,
-            ATTR_NAME  : self._mart_name,
-            ATTR_TEL   : tel,
-
-            ATTR_ADDR     : addr,
-            ATTR_DAYOFF   : day_off,
-            ATTR_HOLIDAY  : holiday,
-            ATTR_OPERTIME : opertime
+        info = {
+            ATTR_ID: self._mart_code,
+            ATTR_NAME: self._mart_name,
+            ATTR_TEL: tel,
+            ATTR_ADDR: addr,
+            ATTR_DAYOFF: holiday,
+            ATTR_HOLIDAY: nxt.isoformat() if nxt else holiday,
+            ATTR_OPERTIME: opertime,
+            ATTR_HOLIDATE: nxt.isoformat() if nxt else None,
         }
+        for idx, day in enumerate(holidays, start=1):
+            info[f"holiday_{idx}"] = day.isoformat()
 
-        # 휴무이을 딕셔너리에 추가
-        arr_holi = []
-        cnt = 1
-        for tmp in rtn:
-            dict[self._mart_code].update( {'holiday_{}'.format(str(cnt)):tmp} )
-            arr_holi.append(self.s2d(ConvertLmartToComm(tmp)))
-            cnt += 1
-            
-        dict[self._mart_code].update( {ATTR_HOLIDATE:self.get_next_holiday(arr_holi, True)} )
-
-        self.result = dict
-
-
-    def parseGSSuper(self, html):
-        results = html['results']
-
-        arr_holi = []
-        dict = {}
-
-        for itm in results:
-            if itm['shopCode'] != self._mart_code:
-                continue
-            
-            close1 = ConvertGssuperToComm(itm['closedDate1'])
-            close2 = ConvertGssuperToComm(itm['closedDate2'])
-            close3 = ConvertGssuperToComm(itm['closedDate3'])
-            close4 = ConvertGssuperToComm(itm['closedDate4'])
-            
-            if close1 is not None:
-                arr_holi.append(self.s2d(close1))
-            
-            if close2 is not None:
-                arr_holi.append(self.s2d(close2))
-            
-            if close3 is not None:
-                arr_holi.append(self.s2d(close3))
-            
-            if close4 is not None:
-                arr_holi.append(self.s2d(close4))
-            
-            holidate = self.get_next_holiday(arr_holi, True)
-
-            dict[itm['shopCode']] = {
-                ATTR_ID     : itm['shopCode'],
-                ATTR_NAME   : itm['shopName'],
-                ATTR_TEL    : itm['phone'],
-                ATTR_ADDR   : itm['address'],
-                
-                ATTR_HOLIDATE  : holidate,
-
-                ATTR_HOLIDAY_1 : close1,
-                ATTR_HOLIDAY_2 : close2,
-                ATTR_HOLIDAY_3 : close3,
-                ATTR_HOLIDAY_4 : close4,
-            }
-
-        self.result = dict
+        self.result = {self._mart_code: info}
 
 
     def calcCostco(self, year=None, month=None, next=False):
@@ -483,10 +258,6 @@ class martAPI:
                 else:
                     pMonth = str(int(pMonth) + 1)
 
-            nowDt = dt.strftime("%d")
-
-            mart_dict ={}
-
             monthInfo = calendar.monthrange(int(pYear), int(pMonth))
 
             data_1st = datetime(year=int(pYear), month=int(pMonth), day=1)
@@ -495,7 +266,6 @@ class martAPI:
             if ( int(pMonth) == 1 ):
                 arr_holi.append(data_1st)
 
-            costco_nm = _COSTCO_STORES[self._mart_code][0]
             costco_1st_holiday = _COSTCO_STORES[self._mart_code][1]
             costco_2nd_holiday = _COSTCO_STORES[self._mart_code][2]
 
@@ -523,39 +293,24 @@ class martAPI:
             month_tmp_1 = []
             i = addCnt_1st
             while i < monthInfo[1]:
-                if i > monthInfo[1]:
-                    break
-
-                tmp = data_1st + timedelta(days=i)
-
-                month_tmp_1.append(tmp)
-
-                i = i + 7
+                month_tmp_1.append(data_1st + timedelta(days=i))
+                i += 7
 
             #넷째주
             month_tmp_2 = []
             i = addCnt_2nd
             while i < monthInfo[1]:
-                if i > monthInfo[1]:
-                    break
+                month_tmp_2.append(data_1st + timedelta(days=i))
+                i += 7
 
-                tmp = data_1st + timedelta(days=i)
-
-                month_tmp_2.append(tmp)
-
-                i = i + 7
-
-            #휴무일
-            holiday_1 = month_tmp_1[1]
-            holiday_2 = month_tmp_2[3]
-            
             arr_holi.append(month_tmp_1[1])
             arr_holi.append(month_tmp_2[3])
 
             #가까운 휴무일 지정
             holidate = self.get_next_holiday(arr_holi, True)
 
-            mart_dict[self._mart_code]= {
+            mart_dict = {}
+            mart_dict[self._mart_code] = {
                 ATTR_ID       : self._mart_code,
                 ATTR_NAME     : self._mart_name,
 
@@ -583,16 +338,7 @@ class martAPI:
             return None
         
         return val.strftime("%Y-%m-%d")
-    
-    def s2d(self, val):
-        if val is None:
-            return None
-        
-        if isinstance(val, str):
-            return datetime.strptime(val, "%Y-%m-%d")
-        else:
-            return None
-        
+
     def get_next_holiday(self, arr, text=False):
         #현재 날짜 가져오기
         curr = datetime.today()
@@ -618,8 +364,6 @@ class martSensor(Entity):
         self.entity_id  = api._entity_id
 
         self._holidate  = None
-
-        self._state     = None
         self.marts      = {}
 
     @property
@@ -652,16 +396,14 @@ class martSensor(Entity):
 
         self._holidate = marts_dict[self._mart_code].get(ATTR_HOLIDATE, '-')
 
-        marts_dict[self._mart_code]['syncdate'] = datetime.now()
+        marts_dict[self._mart_code]['syncdate'] = dt_util.now()
 
         self.marts = marts_dict
 
-        self.async_write_ha_state()
-
     @property
-    def extra_state_attributes (self):
+    def extra_state_attributes(self):
         """Attributes."""
-        return self.marts[self._mart_code]
+        return self.marts.get(self._mart_code, {})
 
     @property
     def device_info(self):
@@ -680,3 +422,66 @@ class martSensor(Entity):
             "name": "대형마트 휴무일({})".format(_MART_KIND[self._mart_kind]),
             "sw_version": SW_VERSION,
         }
+
+
+class GsMartHolidaySensor(CoordinatorEntity[GsTheFreshCoordinator], SensorEntity):
+    """GS THE FRESH holiday sensor backed by shared GsTheFreshCoordinator."""
+
+    def __init__(self, coordinator: GsTheFreshCoordinator) -> None:
+        super().__init__(coordinator)
+        shop_code = coordinator.shop_code
+        store_name = coordinator.store_name
+        self.entity_id = generate_entity_id(
+            "sensor.mart_{}",
+            f"{MART_KIND_GS}_{shop_code}",
+            hass=coordinator.hass,
+        )
+        self._attr_unique_id = f"sensor.mart_holiday_{MART_KIND_GS}_{shop_code}"
+        self._attr_name = _MART_NAME[MART_KIND_GS].format(store_name)
+        self._attr_icon = DEFAULT_MART_ALPHA_ICON.format(MART_KIND_GS)
+        self._attr_device_info = DeviceInfo(
+            connections={(MART_KIND_GS, shop_code)},
+            identifiers={(DOMAIN, MART_KIND_GS, shop_code)},
+            manufacturer=MANUFACT,
+            model=MODEL,
+            name=f"대형마트 휴무일({_MART_KIND[MART_KIND_GS]})",
+            sw_version=SW_VERSION,
+        )
+
+    @property
+    def native_value(self) -> str | None:
+        nxt = gs_next_holiday(
+            self.coordinator.data.store.holidays, dt_util.now().date()
+        )
+        return nxt.isoformat() if nxt else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        store = self.coordinator.data.store
+        leaflet = self.coordinator.data.leaflet
+        attrs: dict[str, object] = {
+            ATTR_ID: store.shop_code,
+            ATTR_NAME: store.name,
+            ATTR_ADDR: store.address,
+            ATTR_HOLIDATE: self.native_value,
+            ATTR_DAYOFF: store.day_off_raw,
+            ATTR_BUSSINESS_HOURS: (
+                f"{store.begin_time}~{store.end_time}"
+                if store.begin_time and store.end_time
+                else None
+            ),
+            CONF_SIDO: self.coordinator.sido,
+            CONF_GUNGU: self.coordinator.gungu,
+            ATTR_LEAFLET_AVAILABLE: leaflet.available,
+            ATTR_LEAFLET_TITLE: leaflet.title,
+            ATTR_LEAFLET_URL: leaflet.viewer_url,
+            ATTR_LEAFLET_PDF_URL: leaflet.pdf_url,
+            ATTR_LEAFLET_COVER_URL: leaflet.cover_url,
+            ATTR_LEAFLET_PAGE_COUNT: len(leaflet.page_urls),
+            ATTR_LEAFLET_PAGE_URLS: list(leaflet.page_urls),
+            "syncdate": dt_util.now(),
+        }
+        for idx, day in enumerate(store.holidays, start=1):
+            attrs[f"holiday_{idx}"] = day.isoformat()
+        return attrs
+

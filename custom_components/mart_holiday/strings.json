@@ -1,0 +1,97 @@
+{
+  "title": "대형마트 휴무일",
+  "config": {
+    "step": {
+      "user": {
+        "title": "대형마트 휴무일 설정하기",
+        "description": "마트 종류를 선택하세요.",
+        "data": { "mart_kind": "마트종류" }
+      },
+      "emart": {
+        "title": "이마트 - 매장 유형",
+        "description": "조회할 이마트 계열 매장 유형을 선택하세요.",
+        "data": { "emart_type": "매장 유형" }
+      },
+      "emart_area": {
+        "title": "이마트 - 시/도",
+        "description": "매장이 있는 시/도를 선택하세요.",
+        "data": { "area": "시/도" }
+      },
+      "emart_store": {
+        "title": "이마트 - 매장",
+        "description": "휴무일을 조회할 매장을 선택하세요.",
+        "data": { "mart_code": "매장" }
+      },
+      "lotte": {
+        "title": "롯데마트 - 지역",
+        "description": "매장이 있는 지역을 선택하세요. (롯데마트, MAXX, 토이저러스, 보틀벙커 포함)",
+        "data": { "area": "지역" }
+      },
+      "lotte_store": {
+        "title": "롯데마트 - 매장",
+        "description": "휴무일을 조회할 매장을 선택하세요.",
+        "data": { "mart_code": "매장" }
+      },
+      "homeplus": {
+        "title": "홈플러스 지점",
+        "description": "홈플러스 지점 상세 페이지(my.homeplus.co.kr/store/store_detail?storId=...)의 storId 값과 표시할 이름을 입력하세요.",
+        "data": { "mart_code": "지점 storId", "name": "표시 이름" }
+      },
+      "costco": {
+        "title": "코스트코 지점",
+        "description": "지점을 선택하세요. 휴무일은 지점별 의무휴업 요일로 계산합니다.",
+        "data": { "mart_code": "지점" }
+      },
+      "gs_sido": {
+        "title": "GS THE FRESH - 시/도",
+        "description": "매장이 있는 시/도를 선택하세요.",
+        "data": { "sido": "시/도" }
+      },
+      "gs_gungu": {
+        "title": "GS THE FRESH - 시/군/구",
+        "description": "매장이 있는 시/군/구를 선택하세요.",
+        "data": { "gungu": "시/군/구" }
+      },
+      "gs_store": {
+        "title": "GS THE FRESH - 매장",
+        "description": "휴무일을 조회할 매장을 선택하세요.",
+        "data": { "mart_code": "매장" }
+      }
+    },
+    "error": {
+      "invalid_code": "지점 코드를 입력하세요.",
+      "invalid_name": "표시 이름을 입력하세요."
+    },
+    "abort": {
+      "already_configured": "이미 등록된 지점입니다.",
+      "cannot_connect": "GS리테일 서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.",
+      "no_gungu": "선택한 시/도에 시/군/구 정보가 없습니다.",
+      "no_store": "선택한 지역에 GS THE FRESH 매장이 없습니다.",
+      "store_mismatch": "기존과 다른 매장을 선택했습니다. 다른 매장은 항목을 삭제한 뒤 새로 추가하세요.",
+      "reconfigure_successful": "재설정이 완료되었습니다.",
+      "reconfigure_not_supported": "GS THE FRESH 항목만 재설정할 수 있습니다.",
+      "lotte_cannot_connect": "롯데마트 서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.",
+      "no_lotte_store": "선택한 지역에 롯데마트 매장이 없습니다.",
+      "emart_cannot_connect": "이마트 서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.",
+      "no_emart_store": "선택한 지역에 해당 유형의 이마트 매장이 없습니다."
+    }
+  },
+  "entity": {
+    "image": {
+      "leaflet": {
+        "name": "{store_name} 전단"
+      }
+    }
+  },
+  "exceptions": {
+    "gs_reconfigure_required": {
+      "message": "{title}: GS THE FRESH 매장을 재설정해야 합니다."
+    }
+  },
+  "issues": {
+    "gs_reconfigure_required": {
+      "title": "GS THE FRESH 매장 재설정 필요",
+      "description": "'{title}' 항목은 GS THE FRESH 휴무일 조회 방식 변경으로 더 이상 동작하지 않습니다. 설정 > 기기 및 서비스 > 대형마트 휴무일에서 해당 항목의 메뉴(⋮) > 재구성을 눌러 시/도, 시/군/구, 매장을 다시 선택하세요."
+    }
+  }
+}

@@ -1,6 +1,10 @@
+"""Constants for Mart Holiday."""
+
+from __future__ import annotations
+
 DOMAIN     = 'mart_holiday'
-PLATFORM   = [ "sensor" ]
-SW_VERSION = '1.4.2'
+PLATFORM   = [ "sensor", "image" ]
+SW_VERSION = '1.5.0'
 MANUFACT   = 'miumida'
 MODEL      = '대형마트 휴무일'
 
@@ -12,13 +16,7 @@ _MART_KIND = {
     'g' : 'GS슈퍼마켓',
 }
 
-_MART_URL = {
-    'e' : 'https://emartapp.emart.com/branch/view.do?id={}',
-    'l' : 'http://company.lottemart.com/shop/shop_search_type.asp?schArea=&schType=01&schWord={}',
-    'h' : 'https://my.homeplus.co.kr/store/store_detail?storId={}',
-    'c' : '',
-    'g' : 'http://gsthefresh.gsretail.com/thefresh/ko/market-info/find-storelist?searchShopName={}',
-}
+HOMEPLUS_DETAIL_URL = 'https://my.homeplus.co.kr/store/store_detail?storId={}'
 
 _MART_NAME = {
     'e' : 'E마트({})',
@@ -32,6 +30,60 @@ CONF_MART_KIND = 'mart_kind'
 CONF_MART_CODE = 'mart_code'
 CONF_NAME = 'name'
 CONF_AREA = 'area'
+CONF_SIDO = 'sido'
+CONF_GUNGU = 'gungu'
+CONF_EMART_TYPE = 'emart_type'
+
+MART_KIND_EMART = 'e'
+EMART_STORE_TYPES = (
+    ('emart', '이마트 / 스타필드 마켓'),
+    ('traders', '트레이더스 홀세일 클럽'),
+    ('everyday', '이마트 에브리데이'),
+    ('nobrand', '노브랜드 / 전문점'),
+)
+EMART_AREAS = (
+    ('A', '서울'),
+    ('I', '경기'),
+    ('C', '인천'),
+    ('H', '강원'),
+    ('F', '대전'),
+    ('Q', '세종'),
+    ('N', '충남'),
+    ('O', '충북'),
+    ('B', '부산'),
+    ('G', '울산'),
+    ('D', '대구'),
+    ('J', '경남'),
+    ('K', '경북'),
+    ('E', '광주'),
+    ('L', '전남'),
+    ('M', '전북'),
+    ('P', '제주'),
+)
+
+MART_KIND_GS = 'g'
+MART_KIND_LOTTE = 'l'
+MART_KIND_HOMEPLUS = 'h'
+MART_KIND_COSTCO = 'c'
+LOTTE_AREAS = (
+    ('서울', '서울'),
+    ('경기', '경기'),
+    ('인천', '인천'),
+    ('강원', '강원'),
+    ('대전', '대전'),
+    ('충남', '충남'),
+    ('충북', '충북'),
+    ('부산', '부산'),
+    ('울산', '울산'),
+    ('대구', '대구'),
+    ('경남', '경남'),
+    ('경북', '경북'),
+    ('광주', '광주'),
+    ('전남', '전남'),
+    ('전북', '전북'),
+    ('기타', '기타 (제주)'),
+)
+ISSUE_GS_RECONFIGURE = 'gs_reconfigure_required'
 
 DEFAULT_MART_ALPHA_ICON = 'mdi:alpha-{}-box'
 
@@ -44,15 +96,21 @@ ATTR_HOLIDAY = 'holiday'
 ATTR_HOLIDAY_1 = 'holiday_1'
 ATTR_HOLIDAY_2 = 'holiday_2'
 ATTR_HOLIDAY_3 = 'holiday_3'
-ATTR_HOLIDAY_4 = 'holiday_4'
 
-ATTR_NEXT_HOLIDAY = 'next_holiday'
 ATTR_HOLIDATE = 'holidate'
 
 ATTR_BUSSINESS_HOURS = 'bussiness_hours'
 ATTR_OPERTIME = 'opertime'
 
 ATTR_DAYOFF = 'day-off'
+
+ATTR_LEAFLET_AVAILABLE = 'leaflet_available'
+ATTR_LEAFLET_TITLE = 'leaflet_title'
+ATTR_LEAFLET_URL = 'leaflet_url'
+ATTR_LEAFLET_PDF_URL = 'leaflet_pdf_url'
+ATTR_LEAFLET_COVER_URL = 'leaflet_cover_url'
+ATTR_LEAFLET_PAGE_COUNT = 'leaflet_page_count'
+ATTR_LEAFLET_PAGE_URLS = 'leaflet_page_urls'
 
 #COSTCO 매장별 휴무일
 _COSTCO_STORES = {
@@ -75,14 +133,7 @@ _COSTCO_STORES = {
   '17': ['김해점',          6, 6],
   '18': ['고척점',          6, 6],
   '19': ['청라점',          6, 6],
+  '20': ['평택점',          6, 6],
 }
 
-LMART_SEARCH_URL = "http://company.lottemart.com/shop/shop_search_type.asp?schArea=&schType=01&schWord={}"
-LMART_BSE_URL = 'http://company.lottemart.com/bc/branch/storeinfo.json?brnchCd={}'
 
-EMART_IMSI_URL = 'https://emartapp.emart.com/branch/view.do?id={}'
-
-HOMEPLUS_BSE_URL = 'http://corporate.homeplus.co.kr/STORE/HyperMarket_view.aspx?sn={}&ind=HOMEPLUS'
-HOMEPLUS_EXPRESS_BSE_URL = 'http://corporate.homeplus.co.kr/STORE/HyperMarket_Express_view.aspx?sn={}&ind=EXPRESS'
-
-GSSUPER_BSE_URL = 'http://gsthefresh.gsretail.com/thefresh/ko/market-info/find-storelist?searchShopName={}'
